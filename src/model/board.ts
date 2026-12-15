@@ -1,0 +1,156 @@
+import { emptyBox, expandBox, round } from "../lib/geometry"
+import { pathsBox } from "./shapes"
+import type { BoardDef, MountingHoles, SurfaceFinish, Vec2 } from "./types"
+
+/** Solder mask green, the colour fabs make by default. */
+export const DEFAULT_MASK_COLOR = "#1f6b3a"
+
+/**
+ * The space round a board in its picture, each side: the preview, its X-ray and the 3D view's top face are framed alike so
+ * they line up when laid over each other (the catalog's board views).
+ */
+export const pictureMargin = (b: { width: number; height: number }) => Math.max(b.width, b.height) * 0.06
+
+const WHITE_SILK = "#f4f4f0"
+const BLACK_SILK = "#1a1a1a"
+
+/** Relative luminance of a #rrggbb colour, 0 to 1. */
+function luminance(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return 0
+  const n = parseInt(m[1], 16)
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * lin(((n >> 16) & 255) / 255) + 0.7152 * lin(((n >> 8) & 255) / 255) + 0.0722 * lin((n & 255) / 255)
+}
+
+/** Silkscreen a fab pairs with a mask colour: white, or black on a light mask such as white or yellow. */
+export const defaultSilkColor = (mask: string) => (luminance(mask) > 0.35 ? BLACK_SILK : WHITE_SILK)
+
+/**
+ * The finish of a board that names none: lead-free HASL, what PCBWay's order page starts on and what a board that must be RoHS
+ * compliant gets, at a fraction of ENIG's price. Until November 2026 it was ENIG; the boards saved before have that written down
+ * (project file version 9, `migrations/enigFinish.ts`).
+ */
+export const DEFAULT_FINISH: SurfaceFinish = "lf-hasl"
+
+export function boardFinish(b: BoardDef): SurfaceFinish {
+  return b.finish ?? DEFAULT_FINISH
+}
+
+export const SURFACE_FINISHES: { value: SurfaceFinish; label: string; title: string }[] = [
+  { value: "lf-hasl", label: "Lead-free HASL", title: "Hot-air solder levelled with lead-free solder: the usual finish, and RoHS compliant" },
+  { value: "hasl", label: "HASL", title: "Hot-air solder levelled with tin-lead solder" },
+  { value: "enig", label: "ENIG", title: "Electroless nickel, immersion gold: flat pads for fine pitch" },
+  { value: "osp", label: "OSP", title: "Organic coating over bare copper" },
+]
+
+/** What the pads look like: gold, solder-coated, or bare copper. */
+export function finishMetal(f: SurfaceFinish): "gold" | "tin" | "copper" {
+  return f === "enig" ? "gold" : f === "osp" ? "copper" : "tin"
+}
+
+export function boardColors(b: BoardDef): { mask: string; silk: string } {
+  const mask = b.maskColor ?? DEFAULT_MASK_COLOR
+  return { mask, silk: b.silkColor ?? defaultSilkColor(mask) }
+}
+
+export interface MountingHole extends Vec2 {
+  id: string
+  drill: number
+  diameter: number
+}
+
+/** Corner mounting holes, skipped when the board is too small to hold them. */
+export function mountingHoles(b: BoardDef): MountingHole[] {
+  const m = b.mountingHoles
+  if (!m) return []
+  // The corner holes are the corners of the rectangle. While the rectangle is still in place as the seed of an outline (cutouts and
+  // slots inside it leave it), they stay, at its corners; a board whose own shape replaced it has cutouts and parts' holes instead.
+  const seed = b.outline?.seed ? b.outline.paths[0] : null
+  if (b.outline?.paths.length && !seed) return []
+  // The board's own box is the rectangle's unless a piece still waiting to be closed stretches it; then the rectangle's own box says.
+  const sb = seed ? pathsBox([seed]) : null
+  const own = !sb || (Math.abs((sb.minX + sb.maxX) / 2 - b.x) < 1e-6 && Math.abs((sb.minY + sb.maxY) / 2 - b.y) < 1e-6 && Math.abs(sb.maxX - sb.minX - b.width) < 1e-6 && Math.abs(sb.maxY - sb.minY - b.height) < 1e-6)
+  const box = own ? { x: b.x, y: b.y, width: b.width, height: b.height } : { x: round((sb!.minX + sb!.maxX) / 2), y: round((sb!.minY + sb!.maxY) / 2), width: round(sb!.maxX - sb!.minX), height: round(sb!.maxY - sb!.minY) }
+  const cx = box.x
+  const cy = box.y
+  const halfW = box.width / 2 - m.inset
+  const halfH = box.height / 2 - m.inset
+  if (halfW < m.diameter / 2 || halfH < m.diameter / 2) return []
+  return [
+    { id: "mh-bl", x: cx - halfW, y: cy - halfH },
+    { id: "mh-br", x: cx + halfW, y: cy - halfH },
+    { id: "mh-tr", x: cx + halfW, y: cy + halfH },
+    { id: "mh-tl", x: cx - halfW, y: cy + halfH },
+  ].map((p) => ({ ...p, drill: m.drill, diameter: m.diameter }))
+}
+
+/**
+ * How far in from both edges the corner holes must sit for their ring to keep `edgeClearance` from the board edge, rounded up to 0.01 mm:
+ * the ring's radius plus the clearance from a straight edge, and on a rounded corner of radius R further in along the diagonal, so the ring
+ * clears the arc (whose centre is R in from both edges) by the clearance too. A preset's own inset knew neither, so on a board with corners
+ * of 4 or 5 mm, or an edge clearance of 1 mm, set_board put the holes where run_checks then warned about them.
+ */
+export function cornerHoleInset(holes: Pick<MountingHoles, "diameter">, cornerRadius: number, edgeClearance: number): number {
+  const straight = holes.diameter / 2 + edgeClearance
+  // On the diagonal at (i, i) from the corner, the arc is R - sqrt(2) (R - i) away; it must be at least `straight`.
+  const room = cornerRadius - straight
+  const need = room > 0 ? cornerRadius - room / Math.SQRT2 : straight
+  return Math.ceil(round(need, 6) * 100) / 100
+}
+
+/** Corner holes moved in where their own inset would leave them closer to this board's edge than the edge clearance; never moved out. */
+export const holesClearOfEdge = (holes: MountingHoles, board: Pick<BoardDef, "cornerRadius">, edgeClearance: number): MountingHoles => {
+  const inset = Math.max(holes.inset, cornerHoleInset(holes, board.cornerRadius, edgeClearance))
+  return inset === holes.inset ? holes : { ...holes, inset }
+}
+
+/** A corner mounting hole's selection id in the PCB view (`mh:<hole id>`). The four are one setting of the board, so a click picks them all. */
+export const mountingHoleSelectionId = (id: string) => `mh:${id}`
+
+/** The corner mounting holes a selection holds, by hole id. */
+export const selectedMountingHoles = (selection: readonly string[]): string[] => selection.filter((s) => s.startsWith("mh:")).map((s) => s.slice(3))
+
+export const M3_HOLES = { drill: 3.2, diameter: 6, inset: 3.5 }
+
+/** Corner holes for common screws: clearance drill, plated ring and edge inset. */
+export const MOUNTING_HOLE_PRESETS: { id: string; label: string; holes: MountingHoles }[] = [
+  { id: "m2", label: "M2", holes: { drill: 2.2, diameter: 4.4, inset: 2.8 } },
+  { id: "m2.5", label: "M2.5", holes: { drill: 2.7, diameter: 5, inset: 3.2 } },
+  { id: "m3", label: "M3", holes: M3_HOLES },
+  { id: "m4", label: "M4", holes: { drill: 4.3, diameter: 8, inset: 4.5 } },
+]
+
+/**
+ * The outline of a rounded rectangle, counter-clockwise from the bottom right corner, each corner
+ * in a few segments: what a board with rounded corners is in Circuit JSON, which has no radius.
+ */
+export function roundedOutline(minX: number, minY: number, maxX: number, maxY: number, r: number): Vec2[] {
+  const steps = 6
+  const corners: [number, number, number][] = [
+    [maxX - r, minY + r, -90],
+    [maxX - r, maxY - r, 0],
+    [minX + r, maxY - r, 90],
+    [minX + r, minY + r, 180],
+  ]
+  return corners.flatMap(([cx, cy, start]) =>
+    Array.from({ length: steps + 1 }, (_, i) => {
+      const a = ((start + (i * 90) / steps) * Math.PI) / 180
+      return { x: round(cx + r * Math.cos(a)), y: round(cy + r * Math.sin(a)) }
+    }),
+  )
+}
+
+/** The corner radius of an outline that is a rounded rectangle of `roundedOutline`'s making, else null; 0 for a plain rectangle. */
+export function outlineRadius(outline: Vec2[]): number | null {
+  const b = emptyBox()
+  for (const p of outline) expandBox(b, p)
+  const near = (a: number, c: number) => Math.abs(a - c) < 1e-3
+  if (outline.length <= 5 && outline.every((p) => (near(p.x, b.minX) || near(p.x, b.maxX)) && (near(p.y, b.minY) || near(p.y, b.maxY)))) return 0
+  const onLeft = outline.filter((p) => near(p.x, b.minX)).map((p) => p.y - b.minY)
+  const r = Math.min(...onLeft.filter((d) => d > 1e-3))
+  if (!Number.isFinite(r)) return null
+  const expected = roundedOutline(b.minX, b.minY, b.maxX, b.maxY, r)
+  const same = expected.length === outline.length && expected.every((p, i) => Math.abs(p.x - outline[i].x) < 0.01 && Math.abs(p.y - outline[i].y) < 0.01)
+  return same ? round(r) : null
+}

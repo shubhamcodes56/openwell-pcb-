@@ -1,0 +1,13 @@
+node_modules
+dist
+desktop
+tests
+e2e
+docs
+test-results
+playwright-report
+.corpus-cache
+.env
+.env.*
+.openrouter_keys.json
+*.log

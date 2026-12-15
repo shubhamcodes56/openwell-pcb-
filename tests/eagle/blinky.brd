@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<!-- A small board written by hand for the EAGLE converter's tests: through-hole and surface-mount parts,
+     turned and mirrored placements, tracks, an arc track, vias, a ground polygon, keepouts and a rounded outline. -->
+<eagle version="9.6.2">
+<drawing>
+<settings>
+<setting alwaysvectorfont="no"/>
+</settings>
+<grid distance="0.1" unitdist="inch" unit="inch" style="lines" multiple="1" display="no"/>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="24" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="4" fill="10" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="2" fill="10" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="37" y2="0" width="0" layer="20"/>
+<wire x1="37" y1="0" x2="40" y2="3" width="0" layer="20" curve="90"/>
+<wire x1="40" y1="3" x2="40" y2="30" width="0" layer="20"/>
+<wire x1="40" y1="30" x2="0" y2="30" width="0" layer="20"/>
+<wire x1="0" y1="30" x2="0" y2="0" width="0" layer="20"/>
+<text x="2" y="27" size="1.5" layer="21" ratio="12">BLINKY &amp; Co</text>
+<text x="38" y="2" size="1.27" layer="22" rot="MR0">REV A</text>
+<rectangle x1="34" y1="24" x2="38" y2="28" layer="41"/>
+<hole x="5" y="5" drill="3.2"/>
+</plain>
+<libraries>
+<library name="demo">
+<packages>
+<package name="HDR3">
+<description>&lt;b&gt;Header&lt;/b&gt;, 3 pins, 2.54 mm</description>
+<wire x1="-3.81" y1="-1.27" x2="3.81" y2="-1.27" width="0.2032" layer="21"/>
+<wire x1="3.81" y1="-1.27" x2="3.81" y2="1.27" width="0.2032" layer="21"/>
+<wire x1="3.81" y1="1.27" x2="-3.81" y2="1.27" width="0.2032" layer="21"/>
+<wire x1="-3.81" y1="1.27" x2="-3.81" y2="-1.27" width="0.2032" layer="21"/>
+<pad name="1" x="-2.54" y="0" drill="1" diameter="1.7" shape="square" first="yes"/>
+<pad name="2" x="0" y="0" drill="1" diameter="1.7"/>
+<pad name="3" x="2.54" y="0" drill="1" diameter="1.7" shape="octagon"/>
+<text x="-3.81" y="1.905" size="1.27" layer="25">&gt;NAME</text>
+<text x="-3.81" y="-3.175" size="1.27" layer="27">&gt;VALUE</text>
+</package>
+<package name="R0603">
+<description>&lt;b&gt;Resistor&lt;/b&gt; 0603</description>
+<wire x1="-0.4" y1="0.35" x2="0.4" y2="0.35" width="0.1" layer="51"/>
+<smd name="1" x="-0.8" y="0" dx="0.9" dy="1" layer="1" roundness="25"/>
+<smd name="2" x="0.8" y="0" dx="0.9" dy="1" layer="1" roundness="25"/>
+<text x="0" y="1.2" size="0.8" layer="25" align="bottom-center">&gt;NAME</text>
+<text x="0" y="-1.2" size="0.8" layer="27" align="top-center">&gt;VALUE</text>
+<rectangle x1="-0.2" y1="-0.4" x2="0.2" y2="0.4" layer="21"/>
+</package>
+<package name="LED3MM">
+<circle x="0" y="0" radius="2" width="0.2032" layer="21"/>
+<pad name="A" x="-1.27" y="0" drill="0.8"/>
+<pad name="C" x="1.27" y="0" drill="0.8" shape="long" rot="R90"/>
+<text x="2.5" y="1" size="1" layer="25">&gt;NAME</text>
+</package>
+<package name="SOT143">
+<wire x1="-1.4" y1="-0.65" x2="1.4" y2="-0.65" width="0.127" layer="21"/>
+<wire x1="1.4" y1="0.65" x2="-1.4" y2="0.65" width="0.127" layer="21"/>
+<smd name="1" x="-0.95" y="-1.1" dx="0.6" dy="0.7" layer="1"/>
+<smd name="2" x="0.95" y="-1.1" dx="0.6" dy="0.7" layer="1"/>
+<smd name="3" x="0.95" y="1.1" dx="0.6" dy="0.7" layer="1"/>
+<smd name="4" x="-0.95" y="1.1" dx="0.6" dy="0.7" layer="1"/>
+<text x="-1.4" y="1.6" size="0.8" layer="25">&gt;NAME</text>
+<polygon width="0.1" layer="41">
+<vertex x="-0.5" y="-0.3"/>
+<vertex x="0.5" y="-0.3"/>
+<vertex x="0.5" y="0.3"/>
+<vertex x="-0.5" y="0.3"/>
+</polygon>
+</package>
+</packages>
+</library>
+</libraries>
+<attributes>
+</attributes>
+<variantdefs>
+</variantdefs>
+<classes>
+<class number="0" name="default" width="0" drill="0">
+</class>
+<class number="1" name="power" width="0.4064" drill="0.4">
+<clearance class="1" value="0.3"/>
+</class>
+</classes>
+<designrules name="default">
+<param name="layerSetup" value="(1*16)"/>
+<param name="mdWireWire" value="8mil"/>
+<param name="mdWirePad" value="8mil"/>
+<param name="mdSmdSmd" value="6mil"/>
+<param name="mdDrill" value="8mil"/>
+<param name="mdCopperDimension" value="0.3mm"/>
+<param name="msWidth" value="6mil"/>
+<param name="msDrill" value="0.3mm"/>
+<param name="rvPadTop" value="0.25"/>
+<param name="rlMinPadTop" value="10mil"/>
+<param name="rlMaxPadTop" value="20mil"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rlMinViaOuter" value="8mil"/>
+<param name="rlMaxViaOuter" value="20mil"/>
+<param name="psElongationLong" value="100"/>
+<param name="mvStopFrame" value="1"/>
+<param name="mlMinStopFrame" value="4mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="psTop" value="-1"/>
+<param name="psBottom" value="-1"/>
+<param name="psFirst" value="-1"/>
+</designrules>
+<elements>
+<element name="J1" library="demo" package="HDR3" value="HDR3" x="10" y="20" rot="R90"/>
+<element name="R1" library="demo" package="R0603" value="10k" x="20" y="25" smashed="yes">
+<attribute name="NAME" x="19" y="26.5" size="0.8" layer="25"/>
+<attribute name="VALUE" x="19" y="23" size="0.8" layer="27" display="off"/>
+<attribute name="MPN" value="RC0603FR-0710KL" display="off"/>
+</element>
+<element name="R2" library="demo" package="R0603" value="4.7k" x="20" y="15" rot="R180"/>
+<element name="LED1" library="demo" package="LED3MM" value="RED" x="30" y="25" rot="R270"/>
+<element name="U1" library="demo" package="SOT143" value="AMP1" x="30" y="15" rot="MR90"/>
+</elements>
+<signals>
+<signal name="VCC" class="1">
+<contactref element="J1" pad="1"/>
+<contactref element="R1" pad="1"/>
+<contactref element="R2" pad="2"/>
+<contactref element="U1" pad="4"/>
+<wire x1="10" y1="17.46" x2="15" y2="17.46" width="0.4064" layer="1"/>
+<wire x1="15" y1="17.46" x2="19.2" y2="21.66" width="0.4064" layer="1" curve="-90"/>
+<wire x1="19.2" y1="21.66" x2="19.2" y2="25" width="0.4064" layer="1"/>
+<wire x1="19.2" y1="15" x2="19.2" y2="21.66" width="0.4064" layer="1"/>
+<via x="19.2" y="19" extent="1-16" drill="0.4"/>
+</signal>
+<signal name="GND">
+<contactref element="J1" pad="2"/>
+<contactref element="LED1" pad="C"/>
+<contactref element="U1" pad="3"/>
+<wire x1="30" y1="23.73" x2="31.1" y2="23.73" width="0.254" layer="16"/>
+<wire x1="31.1" y1="23.73" x2="31.1" y2="15.95" width="0.254" layer="16"/>
+<via x="35" y="10" extent="1-16" drill="0.4" diameter="0.8"/>
+<polygon width="0.3" layer="16" isolate="0.4" rank="1">
+<vertex x="1" y="1"/>
+<vertex x="1" y="29"/>
+<vertex x="39" y="29"/>
+<vertex x="39" y="1"/>
+</polygon>
+</signal>
+<signal name="N$1">
+<contactref element="R1" pad="2"/>
+<contactref element="LED1" pad="A"/>
+<wire x1="20.8" y1="25" x2="22" y2="26.27" width="0.254" layer="1"/>
+<wire x1="22" y1="26.27" x2="30" y2="26.27" width="0.254" layer="1"/>
+</signal>
+<signal name="SIG">
+<contactref element="J1" pad="3"/>
+<contactref element="R2" pad="1"/>
+<contactref element="U1" pad="1"/>
+<wire x1="10" y1="22.54" x2="13" y2="22.54" width="0.254" layer="16"/>
+<wire x1="13" y1="22.54" x2="13" y2="11" width="0.254" layer="16"/>
+<wire x1="13" y1="11" x2="28.9" y2="11" width="0.254" layer="16"/>
+<wire x1="28.9" y1="11" x2="28.9" y2="14.05" width="0.254" layer="16"/>
+<wire x1="20.8" y1="15" x2="25" y2="15" width="0.254" layer="19"/>
+</signal>
+<signal name="OUT">
+<contactref element="U1" pad="2"/>
+</signal>
+</signals>
+</board>
+</drawing>
+</eagle>

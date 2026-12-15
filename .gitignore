@@ -1,0 +1,44 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+# The desktop app's build and its installers
+desktop/out
+desktop/release
+# Playwright generated artifacts — never commit these
+test-results
+playwright-report
+# The KiCad corpus tests' opt-in cache (KICAD_CORPUS_CACHE=1)
+.corpus-cache
+*.local
+.env
+.env.*
+.openrouter_keys.json
+.vercel
+Openwell_Labs_PCB_Issues_Report.pdf
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.gstack/
+.agents/
+.claude
+.context/
+.cursor/
+.aider*
+.env*

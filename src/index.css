@@ -1,0 +1,250 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource/geist-mono";
+/* Scan this package only. Under the host's bundler, automatic detection starts at the
+   host's root and would generate a utility for every class the host itself uses. */
+@import "tailwindcss" source(none);
+@source ".";
+/* The KiCad stroke font is megabytes of glyph data with no classes; scanning it hangs Tailwind. */
+@source not "./lib/kicadFont";
+
+/*
+  Cherry Blossom's palette: the neutrals are the marketing site's warm paper-cream by
+  day and plum-dark at night, with the brand cherry as the one accent. Chrome stays quiet so the board itself carries
+  the colour. The dark theme below swaps the same tokens; canvas colours live in
+  src/editor/theme.ts.
+*/
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --color-paper: #ffffff;
+  --color-surface: #ffffff;
+  --color-chrome: #f5f5f5;
+  --color-chrome-2: #e4e4e7;
+  /* The selected segment of a segmented control, raised off its chrome-2 track. */
+  --color-raised: #ffffff;
+  --color-hover: #f4f4f5;
+  --color-field: #ffffff;
+  --color-line: #e4e4e7;
+  --color-ink: #09090b;
+  --color-ink-2: #52525b;
+  --color-ink-3: #a1a1aa;
+
+  /* Pure black-and-white Openwell Labs accent palette. */
+  --color-brand: #09090b;
+  --color-on-brand: #ffffff;
+  --color-brand-soft: #f4f4f5;
+  --color-silk: #f4f4f5;
+  --color-top: #ff3b3b;
+  --color-bottom: #4a5bff;
+
+  --color-select: #09090b;
+  --color-select-soft: #e4e4e7;
+  /* The active tool in a toolbar. */
+  --color-active: #09090b;
+  --color-on-active: #ffffff;
+  --color-danger: #cf3a3d;
+  --color-danger-soft: #fbe9e9;
+  --color-warn: #b97c12;
+  --color-ok: #2f8a57;
+
+  --shadow-chip: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-float: 0 4px 14px rgba(0, 0, 0, 0.08);
+  --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.14);
+  --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.18);
+
+  --radius-ctl: 6px;
+  --radius-panel: 10px;
+
+  --animate-fade-in: fade-in 180ms ease-out;
+  --animate-pop-in: pop-in 140ms ease-out;
+  --animate-shine: shine 1.3s ease-out 120ms both;
+  --animate-rise: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes shine {
+    from {
+      transform: translateX(-120%);
+    }
+    to {
+      transform: translateX(120%);
+    }
+  }
+}
+
+:root {
+  color-scheme: light;
+}
+
+/*
+  Dark: the plum-dark neutrals. Surfaces step up in lightness
+  (paper < chrome < surface < raised) so panels separate without heavy borders.
+*/
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-paper: #000000;
+  --color-chrome: #0a0a0a;
+  --color-surface: #121212;
+  --color-chrome-2: #1c1c1e;
+  --color-raised: #27272a;
+  --color-hover: #18181b;
+  --color-field: #09090b;
+  --color-line: #27272a;
+  --color-ink: #ffffff;
+  --color-ink-2: #a1a1aa;
+  --color-ink-3: #71717a;
+
+  --color-brand: #ffffff;
+  --color-on-brand: #000000;
+  --color-brand-soft: #1c1c1e;
+  --color-silk: #f4f4f5;
+
+  --color-select: #ffffff;
+  --color-select-soft: #27272a;
+  --color-active: #ffffff;
+  --color-on-active: #000000;
+  --color-danger: #ff6b6b;
+  --color-danger-soft: #3a1e22;
+  --color-warn: #e9aa3c;
+  --color-ok: #4cc583;
+
+  --shadow-chip: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.6);
+  --shadow-menu: 0 14px 36px rgba(0, 0, 0, 0.7);
+  --shadow-dialog: 0 22px 56px rgba(0, 0, 0, 0.75);
+}
+
+/* The dark stage board previews sit on, in both themes, with a faint grid like the PCB canvas's. */
+.studio {
+  background:
+    radial-gradient(circle, rgb(255 255 255 / 0.08) 0.75px, transparent 1.25px) center / 14px 14px,
+    radial-gradient(120% 90% at 50% 35%, #18181b 0%, #000000 100%);
+}
+
+/* Designators, net names and coordinates. */
+.mono {
+  font-family: var(--font-mono);
+  font-feature-settings: "tnum" 1;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-chrome);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-select);
+    outline-offset: 1px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer components {
+  .field {
+    width: 100%;
+    border: 1px solid var(--color-line);
+    background: var(--color-field);
+    border-radius: var(--radius-ctl);
+    padding: 5px 8px;
+    outline: none;
+  }
+
+  .field:focus {
+    border-color: var(--color-select);
+    box-shadow: 0 0 0 3px var(--color-select-soft);
+  }
+
+  /* A dropdown's button (ui/select.tsx): a field that opens a list. A utility beside it (h-7, w-[96px], bg-surface) wins, as beside .field. */
+  .dropdown {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    border: 1px solid var(--color-line);
+    background: var(--color-field);
+    border-radius: 7px;
+    padding: 0 7px 0 9px;
+    text-align: left;
+    white-space: nowrap;
+    outline: none;
+    transition:
+      border-color 120ms,
+      box-shadow 120ms,
+      background-color 120ms;
+  }
+
+  .dropdown:enabled:hover {
+    background: var(--color-hover);
+  }
+
+  .dropdown:focus-visible,
+  .dropdown[data-popup-open] {
+    border-color: var(--color-select);
+    box-shadow: 0 0 0 3px var(--color-select-soft);
+  }
+
+  /* Disabled by its own prop or by the read-only fieldset it sits in. */
+  .dropdown:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

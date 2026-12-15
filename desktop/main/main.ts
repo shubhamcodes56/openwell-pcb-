@@ -1,0 +1,503 @@
+import { existsSync } from "node:fs"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron"
+import type { AgentToolResult } from "../../src/ai/agents"
+import { CHANNELS, type ConnectInfo } from "../shared/api"
+import { AgentManager } from "./agents/manager"
+import { kicadModels } from "./kicadModels"
+import { startMcpServer, type RunningMcpServer } from "./mcpServer"
+import { fileVersion, ProjectFolder, summaryOf } from "./projects"
+import { serveRenderer } from "./serve"
+import { ToolRunner } from "./toolRunner"
+
+// The desktop app: the editor in a window, its projects as files in a folder, the user's own agents
+// (Claude Code, Codex and the rest) run in its chat panel, and an MCP server an assistant of the
+// user's own connects to. The pages are the editor's own build, served from
+// `app://cherryblossom` (a standard, secure origin, so the editor's routes, workers and WebAssembly
+// work as on the web), sandboxed, with only `window.desktop` (`preload/preload.ts`) to ask for more.
+
+const SCHEME = "app"
+const ORIGIN = `${SCHEME}://cherryblossom`
+/** Links that open a project in the app: `cherryblossom://p/<id>`, given to assistants and the user. */
+const LINK_SCHEME = "cherryblossom"
+const DEFAULT_MCP_PORT = 47821
+const RENDERER = path.join(__dirname, "renderer")
+const PRELOAD = path.join(__dirname, "preload.cjs")
+
+/** `--name=value` switches, for the tests: throwaway user data, projects and downloads folders, and any free port. */
+const flag = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+const userDataFlag = flag("user-data")
+if (userDataFlag) app.setPath("userData", path.resolve(userDataFlag))
+const downloadsFlag = flag("downloads")
+if (downloadsFlag) app.setPath("downloads", path.resolve(downloadsFlag))
+const projectsFlag = flag("projects-dir")
+const portFlag = flag("mcp-port")
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
+])
+
+interface Settings {
+  mcpEnabled: boolean
+  mcpPort: number
+  projectsDir: string
+}
+
+const settingsFile = () => path.join(app.getPath("userData"), "settings.json")
+const portFile = () => path.join(app.getPath("userData"), "mcp.json")
+
+async function readSettings(): Promise<Settings> {
+  const defaults: Settings = { mcpEnabled: true, mcpPort: DEFAULT_MCP_PORT, projectsDir: path.join(app.getPath("documents"), "Cherry Blossom") }
+  try {
+    const saved = JSON.parse(await readFile(settingsFile(), "utf8")) as Partial<Settings>
+    return {
+      mcpEnabled: typeof saved.mcpEnabled === "boolean" ? saved.mcpEnabled : defaults.mcpEnabled,
+      mcpPort: Number.isInteger(saved.mcpPort) ? (saved.mcpPort as number) : defaults.mcpPort,
+      projectsDir: typeof saved.projectsDir === "string" && saved.projectsDir ? saved.projectsDir : defaults.projectsDir,
+    }
+  } catch {
+    return defaults
+  }
+}
+
+async function saveSettings() {
+  await mkdir(app.getPath("userData"), { recursive: true })
+  await writeFile(settingsFile(), JSON.stringify(settings, null, 2))
+}
+
+let settings: Settings
+let projects: ProjectFolder
+let tools: ToolRunner
+let agents: AgentManager
+let mcp: RunningMcpServer | null = null
+let mcpError: string | null = null
+let connectWindow: BrowserWindow | null = null
+/** A link that opened the app before it was ready for it. */
+let pendingLink: string | null = process.argv.find((a) => a.startsWith(`${LINK_SCHEME}://`)) ?? null
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on("second-instance", (_event, argv) => {
+    const link = argv.find((a) => a.startsWith(`${LINK_SCHEME}://`))
+    if (link) openLink(link)
+    else focusOrOpen()
+  })
+  app.on("open-url", (event, url) => {
+    event.preventDefault()
+    if (app.isReady()) openLink(url)
+    else pendingLink = url
+  })
+  void app.whenReady().then(start)
+}
+
+async function start() {
+  settings = await readSettings()
+  if (projectsFlag) settings.projectsDir = path.resolve(projectsFlag)
+  if (portFlag !== undefined) settings.mcpPort = Number(portFlag)
+  // Only the installed app answers the links: registering a development build, or one under test, would take them from it.
+  if (app.isPackaged && !userDataFlag) app.setAsDefaultProtocolClient(LINK_SCHEME)
+
+  protocol.handle(SCHEME, (request) => serveRenderer(request, RENDERER))
+  projects = await ProjectFolder.open(settings.projectsDir, {
+    indexFile: path.join(app.getPath("userData"), "projects-index.json"),
+    trash: (file) => shell.trashItem(file),
+    listChanged: () => broadcast(CHANNELS.listChanged),
+    projectChanged: (id) => broadcast(CHANNELS.changed, id),
+  })
+  projects.watch()
+  tools = new ToolRunner(`${ORIGIN}/tools.html`, PRELOAD)
+  agents = new AgentManager({ userData: app.getPath("userData"), appVersion: app.getVersion(), stdioScript: agentStdioScript(), electron: process.execPath })
+  agents.onChanged((list) => broadcast(CHANNELS.agentsChanged, list))
+  handleIpc()
+  guardNavigation()
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu()))
+  const window = openWindow()
+  if (pendingLink) {
+    const link = pendingLink
+    pendingLink = null
+    window.webContents.once("did-finish-load", () => openLink(link))
+  }
+  if (settings.mcpEnabled) await startMcp()
+
+  app.on("activate", () => focusOrOpen())
+  app.on("browser-window-focus", () => void projects.rescan())
+}
+
+app.on("window-all-closed", () => {
+  // On macOS the app stays, as apps do there, and its MCP server with it.
+  if (process.platform !== "darwin") app.quit()
+})
+
+app.on("will-quit", () => {
+  projects?.close()
+  tools?.close()
+  agents?.close()
+  void mcp?.close()
+})
+
+/** Tell every page of the app. */
+function broadcast(channel: string, ...args: unknown[]) {
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(channel, ...args)
+}
+
+const editorWindows = () => BrowserWindow.getAllWindows().filter((w) => w !== connectWindow && !w.isDestroyed() && w.isVisible())
+
+function openWindow(pagePath = "/"): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 800,
+    minHeight: 560,
+    title: "Cherry Blossom",
+    backgroundColor: "#faf7f0",
+    show: false,
+    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  window.once("ready-to-show", () => window.show())
+  void window.loadURL(`${ORIGIN}${pagePath}`)
+  return window
+}
+
+function focusOrOpen(): BrowserWindow {
+  const window = BrowserWindow.getFocusedWindow() ?? editorWindows()[0]
+  if (!window || window === connectWindow) return openWindow()
+  if (window.isMinimized()) window.restore()
+  window.focus()
+  return window
+}
+
+/** Show a page of the app (`/p/<id>`) in the window in front, keeping what is open in it. */
+function showPage(pagePath: string) {
+  const window = focusOrOpen()
+  if (window.webContents.isLoading()) window.webContents.once("did-finish-load", () => window.webContents.send(CHANNELS.navigate, pagePath))
+  else window.webContents.send(CHANNELS.navigate, pagePath)
+}
+
+/** `cherryblossom://p/<id>`: open that project. Anything else just brings the app forward. */
+function openLink(link: string) {
+  let url: URL
+  try {
+    url = new URL(link)
+  } catch {
+    return focusOrOpen()
+  }
+  const id = url.pathname.replace(/^\/+/, "")
+  if (url.host === "p" && /^[\w-]+$/.test(id)) showPage(`/p/${id}`)
+  else focusOrOpen()
+}
+
+/** The pages never leave the app: a link to the web opens in the browser, and no page opens a window of its own. */
+function guardNavigation() {
+  const external = (url: string) => {
+    if (/^https?:\/\//i.test(url) || url.startsWith("mailto:")) void shell.openExternal(url)
+  }
+  app.on("web-contents-created", (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      external(url)
+      return { action: "deny" }
+    })
+    contents.on("will-navigate", (event, url) => {
+      if (url.startsWith(`${ORIGIN}/`)) return
+      event.preventDefault()
+      external(url)
+    })
+    contents.on("will-attach-webview", (event) => event.preventDefault())
+  })
+}
+
+/** Only the app's own pages may ask the main process for anything. */
+const fromApp = (event: IpcMainInvokeEvent | IpcMainEvent) => !!event.senderFrame?.url.startsWith(`${ORIGIN}/`)
+
+function handleIpc() {
+  const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: never[]) => unknown) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!fromApp(event)) throw new Error("Not allowed.")
+      return listener(event, ...(args as never[]))
+    })
+  const on = (channel: string, listener: (event: IpcMainEvent, ...args: never[]) => void) =>
+    ipcMain.on(channel, (event, ...args) => {
+      if (fromApp(event)) listener(event, ...(args as never[]))
+    })
+  handle(CHANNELS.list, () => projects.list())
+  handle(CHANNELS.load, (_e, id: string) => projects.load(id))
+  handle(CHANNELS.create, (_e, record, dates) => projects.create(record, dates))
+  handle(CHANNELS.push, (_e, id: string, batch) => projects.push(id, batch))
+  handle(CHANNELS.replace, (_e, id: string, baseRevision: number, record) => projects.replace(id, baseRevision, record))
+  handle(CHANNELS.remove, (_e, id: string) => projects.remove(id))
+  handle(CHANNELS.since, (_e, id: string, after: number) => projects.since(id, after))
+  handle(CHANNELS.saveExport, (_e, name: string, bytes: Uint8Array) => saveExport(name, bytes))
+  // Through Chromium's network stack, so the system's proxy and certificates apply.
+  const kicadModel = kicadModels({ cacheDir: path.join(app.getPath("userData"), "models", "kicad"), fetch: (url, init) => net.fetch(url, init) })
+  handle(CHANNELS.kicadModel, (_e, id: string) => kicadModel(id))
+  handle(CHANNELS.connectInfo, () => connectInfo())
+  handle(CHANNELS.connectEnable, async (_e, enabled: boolean) => {
+    settings.mcpEnabled = enabled
+    await saveSettings()
+    if (enabled) await startMcp()
+    else await stopMcp()
+    return connectInfo()
+  })
+  handle(CHANNELS.connectClaudeDesktop, () => addToClaudeDesktop())
+  handleAgents(handle, on)
+  on(CHANNELS.copy, (_e, text: string) => clipboard.writeText(String(text)))
+  on(CHANNELS.openExternal, (_e, url: string) => {
+    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+  })
+}
+
+// ---------- The user's own agents ----------
+
+type Handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: never[]) => unknown) => void
+type On = (channel: string, listener: (event: IpcMainEvent, ...args: never[]) => void) => void
+
+/** The tool calls agents made that a window hasn't answered yet, by call id. */
+const agentCalls = new Map<number, (result: AgentToolResult) => void>()
+let nextAgentCall = 0
+
+/** Requests to agents run in the main process; their tool calls run in the window that asked, on its open project. */
+function handleAgents(handle: Handle, on: On) {
+  handle(CHANNELS.agentsList, () => agents.list())
+  handle(CHANNELS.agentsRefresh, () => agents.list(true))
+  handle(CHANNELS.agentRun, (event, turn: string, request: unknown) => {
+    const sender = event.sender
+    // One window's turn ids are its own.
+    const key = `${sender.id}:${String(turn)}`
+    // The page that asked is gone (the window closed, or it reloaded): nobody is left to answer the agent's calls.
+    const gone = () => agents.stop(key)
+    sender.once("destroyed", gone)
+    sender.on("did-navigate", gone)
+    const send = (channel: string, ...args: unknown[]) => {
+      if (!sender.isDestroyed()) sender.send(channel, ...args)
+    }
+    return agents
+      .run(key, request, {
+        emit: (agentEvent) => send(CHANNELS.agentEvent, turn, agentEvent),
+        callTool: (name, args, signal) =>
+          new Promise<AgentToolResult>((resolve) => {
+            if (sender.isDestroyed()) return resolve({ content: [{ type: "text", text: "The window closed." }], isError: true })
+            // A call the agent made as it was being stopped: an abort listener added now would never fire.
+            if (signal.aborted) return resolve({ content: [{ type: "text", text: "Stopped." }], isError: true })
+            const id = ++nextAgentCall
+            const done = (result: AgentToolResult) => {
+              agentCalls.delete(id)
+              signal.removeEventListener("abort", cancel)
+              resolve(result)
+            }
+            const cancel = () => {
+              send(CHANNELS.agentToolCancel, turn, id)
+              done({ content: [{ type: "text", text: "Stopped." }], isError: true })
+            }
+            agentCalls.set(id, done)
+            signal.addEventListener("abort", cancel, { once: true })
+            send(CHANNELS.agentToolCall, turn, id, name, args)
+          }),
+      })
+      .finally(() => {
+        sender.off("destroyed", gone)
+        sender.off("did-navigate", gone)
+      })
+  })
+  on(CHANNELS.agentToolResult, (_e, id: number, result: AgentToolResult) => {
+    const ok = result && Array.isArray(result.content)
+    agentCalls.get(id)?.(ok ? { content: result.content, isError: !!result.isError } : { content: [{ type: "text", text: "The tool gave no answer." }], isError: true })
+  })
+  on(CHANNELS.agentStop, (event, turn: string) => agents.stop(`${event.sender.id}:${String(turn)}`))
+  on(CHANNELS.agentForget, (_e, chat: string) => agents.forget(String(chat)))
+}
+
+/** The agents' stdio bridge, for an agent that only starts local MCP commands. */
+const agentStdioScript = () => (app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked", "out", "agent-mcp-stdio.cjs") : path.join(__dirname, "agent-mcp-stdio.cjs"))
+
+/** An export an assistant made, written to Downloads under a name no file there has yet. */
+async function saveExport(name: string, bytes: Uint8Array): Promise<string> {
+  const dir = app.getPath("downloads")
+  await mkdir(dir, { recursive: true })
+  const safe = path.basename(name).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") || "export"
+  const dot = safe.indexOf(".") > 0 ? safe.indexOf(".") : safe.length
+  for (let i = 0; ; i++) {
+    const file = path.join(dir, i ? `${safe.slice(0, dot)} (${i})${safe.slice(dot)}` : safe)
+    try {
+      await writeFile(file, bytes, { flag: "wx" })
+      return file
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    }
+  }
+}
+
+// ---------- The MCP server ----------
+
+async function startMcp() {
+  if (mcp) return
+  try {
+    mcp = await startMcpServer({ port: settings.mcpPort, version: app.getVersion(), call: (name, args, signal) => tools.call(name, args, signal) })
+    mcpError = null
+    await writeFile(portFile(), JSON.stringify({ url: mcp.url }))
+  } catch (error) {
+    mcp = null
+    mcpError = error instanceof Error ? error.message : String(error)
+  }
+}
+
+async function stopMcp() {
+  const running = mcp
+  mcp = null
+  mcpError = null
+  await running?.close()
+  await writeFile(portFile(), JSON.stringify({ url: null })).catch(() => {})
+}
+
+/** The stdio bridge's script: outside the archive when installed, so a plain Node can read it. */
+const stdioScript = () => (app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked", "out", "mcp-stdio.cjs") : path.join(__dirname, "mcp-stdio.cjs"))
+
+function stdioCommand(): ConnectInfo["stdio"] {
+  const args = [stdioScript(), "--port-file", portFile()]
+  if (app.isPackaged) args.push("--launch", app.getPath("exe"))
+  return { command: process.execPath, args, env: { ELECTRON_RUN_AS_NODE: "1" } }
+}
+
+function claudeDesktopConfigFile(): string {
+  const home = os.homedir()
+  if (process.platform === "darwin") return path.join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")
+  if (process.platform === "win32") return path.join(process.env.APPDATA ?? path.join(home, "AppData", "Roaming"), "Claude", "claude_desktop_config.json")
+  return path.join(home, ".config", "Claude", "claude_desktop_config.json")
+}
+
+function connectInfo(): ConnectInfo {
+  const config = claudeDesktopConfigFile()
+  return {
+    enabled: settings.mcpEnabled,
+    url: mcp?.url ?? null,
+    error: mcpError,
+    stdio: stdioCommand(),
+    claudeDesktopConfig: existsSync(path.dirname(config)) ? config : null,
+    projectsFolder: projects.dir,
+  }
+}
+
+/** Add the stdio bridge to Claude Desktop's settings, keeping everything else in them. */
+async function addToClaudeDesktop(): Promise<string> {
+  const file = claudeDesktopConfigFile()
+  if (!existsSync(path.dirname(file))) return "Claude Desktop isn't installed on this computer."
+  let config: Record<string, unknown> = {}
+  try {
+    config = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "Claude Desktop's settings couldn't be read, so they were left as they are. Add the server by hand."
+  }
+  const servers = config.mcpServers && typeof config.mcpServers === "object" ? (config.mcpServers as Record<string, unknown>) : {}
+  config.mcpServers = { ...servers, "cherry-blossom": stdioCommand() }
+  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
+  return "Added. Quit and reopen Claude Desktop to connect."
+}
+
+function openConnectWindow() {
+  if (connectWindow && !connectWindow.isDestroyed()) return connectWindow.focus()
+  connectWindow = new BrowserWindow({
+    width: 680,
+    height: 760,
+    title: "Connect your AI",
+    backgroundColor: "#faf7f0",
+    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  connectWindow.on("closed", () => (connectWindow = null))
+  void connectWindow.loadURL(`${ORIGIN}/connect.html`)
+}
+
+// ---------- Files and the menu ----------
+
+/** File > Open: a project file (the Export dialog's, or the web editor's download) copied into the projects folder and opened. */
+async function openProjectFile() {
+  const window = BrowserWindow.getFocusedWindow()
+  const options = { title: "Open a project file", properties: ["openFile" as const], filters: [{ name: "Cherry Blossom project", extensions: ["json"] }] }
+  const picked = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+  const file = picked.filePaths[0]
+  if (picked.canceled || !file) return
+  let content: string
+  try {
+    if ((await stat(file)).size > 200 * 1024 * 1024) throw new Error("too large")
+    content = await readFile(file, "utf8")
+  } catch {
+    return void dialog.showErrorBox("Couldn't open the file", `${file} couldn't be read.`)
+  }
+  const summary = summaryOf(content, path.basename(file, path.extname(file)))
+  if (!summary) return void dialog.showErrorBox("Not a project file", `${path.basename(file)} isn't a Cherry Blossom project file.`)
+  const { id } = await projects.create({ ...summary, content, formatVersion: fileVersion(JSON.parse(content)) })
+  showPage(`/p/${id}`)
+}
+
+async function chooseProjectsFolder() {
+  const picked = await dialog.showOpenDialog({ title: "Choose the projects folder", defaultPath: settings.projectsDir, properties: ["openDirectory", "createDirectory"] })
+  const dir = picked.filePaths[0]
+  if (picked.canceled || !dir || dir === settings.projectsDir) return
+  settings.projectsDir = dir
+  await saveSettings()
+  app.relaunch()
+  app.exit(0)
+}
+
+function menu(): MenuItemConstructorOptions[] {
+  const mac = process.platform === "darwin"
+  const connect: MenuItemConstructorOptions = { label: "Connect Your AI…", click: () => openConnectWindow() }
+  return [
+    ...(mac
+      ? [
+          {
+            role: "appMenu" as const,
+            submenu: [
+              { role: "about" as const },
+              { type: "separator" as const },
+              connect,
+              { type: "separator" as const },
+              { role: "services" as const },
+              { type: "separator" as const },
+              { role: "hide" as const },
+              { role: "hideOthers" as const },
+              { role: "unhide" as const },
+              { type: "separator" as const },
+              { role: "quit" as const },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "File",
+      submenu: [
+        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => openWindow() },
+        { label: "Open Project File…", accelerator: "CmdOrCtrl+O", click: () => void openProjectFile() },
+        { type: "separator" },
+        { label: "Show Projects Folder", click: () => void shell.openPath(projects.dir) },
+        { label: "Change Projects Folder…", click: () => void chooseProjectsFolder() },
+        { type: "separator" },
+        mac ? { role: "close" } : { role: "quit" },
+      ],
+    },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    { role: "windowMenu" },
+    {
+      role: "help",
+      submenu: [
+        connect,
+        { type: "separator" },
+        { label: "Cherry Blossom on GitHub", click: () => void shell.openExternal("https://github.com/cherryblossomhq/pcb-editor") },
+        { label: "Report an Issue", click: () => void shell.openExternal("https://github.com/cherryblossomhq/pcb-editor/issues/new") },
+      ],
+    },
+  ]
+}
