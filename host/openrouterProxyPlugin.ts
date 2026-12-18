@@ -3,6 +3,7 @@ import type { Plugin } from "vite";
 import {
   handleChatRequest,
   handleMeRequest,
+  handlePartDatasheetRequest,
   handlePartLookupRequest,
   handlePartsSearchRequest,
 } from "./proxyCore.js";
@@ -59,9 +60,14 @@ function attachRoutes(middlewares: { use: (path: string, fn: (req: IncomingMessa
   });
   middlewares.use("/api/v1/parts/", (req, res, next) => {
     if (req.method !== "GET") return next();
-    const rawCode = (req.url || "").split("?")[0]?.replace(/^\/+/, "").trim() || "";
-    if (!/^C\d+$/i.test(rawCode)) return next();
-    void handlePartLookupRequest(rawCode).then((webRes) => sendWebResponse(res, webRes));
+    const rawPath = (req.url || "").split("?")[0]?.replace(/^\/+/, "").trim() || "";
+    const dsMatch = /^(C\d+)\/datasheet$/i.exec(rawPath);
+    if (dsMatch) {
+      void handlePartDatasheetRequest(dsMatch[1], toWebRequest(req)).then((webRes) => sendWebResponse(res, webRes));
+      return;
+    }
+    if (!/^C\d+$/i.test(rawPath)) return next();
+    void handlePartLookupRequest(rawPath).then((webRes) => sendWebResponse(res, webRes));
   });
   middlewares.use("/api/v1/me", (req, res, next) => {
     if (req.method !== "GET") return next();

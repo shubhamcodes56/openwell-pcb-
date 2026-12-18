@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { MANAGED_MODELS } from "./ai-models.js";
 import type { MeResponse } from "./contract.js";
+import { DatasheetError, fetchPartDatasheet } from "./datasheet.js";
 import { fetchSupplierPart, searchSupplierParts } from "./easyedaParts.js";
 
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -191,6 +192,31 @@ export async function handlePartLookupRequest(rawCode: string): Promise<Response
     }
     return jsonResponse(200, part);
   } catch (err) {
+    return jsonResponse(502, {
+      error: { type: "upstream_error", message: err instanceof Error ? err.message : String(err) },
+    });
+  }
+}
+
+export async function handlePartDatasheetRequest(rawCode: string, request: Request): Promise<Response> {
+  const parsed = new URL(request.url, "http://127.0.0.1");
+  const section = parsed.searchParams.get("section");
+  const rawPage = parsed.searchParams.get("page");
+  const rawOffset = parsed.searchParams.get("offset");
+
+  const page = rawPage !== null && rawPage !== "" ? Number(rawPage) : undefined;
+  const offset = rawOffset !== null && rawOffset !== "" ? Number(rawOffset) : undefined;
+
+  try {
+    const data = await fetchPartDatasheet(rawCode, { section, page, offset }, request.signal);
+    return jsonResponse(200, data);
+  } catch (err) {
+    if (err instanceof DatasheetError) {
+      return jsonResponse(err.status, { error: { type: err.type, message: err.message } });
+    }
+    if (err instanceof DOMException && err.name === "AbortError") {
+      return jsonResponse(499, { error: { type: "upstream_error", message: "The datasheet request was aborted." } });
+    }
     return jsonResponse(502, {
       error: { type: "upstream_error", message: err instanceof Error ? err.message : String(err) },
     });

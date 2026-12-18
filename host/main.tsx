@@ -1,7 +1,7 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App, type ManagedAiHost, type SupplierPartsSource } from "../src"
-import type { PartSearchResponse, SupplierPart } from "./contract"
+import type { DatasheetResponse, PartSearchResponse, SupplierPart } from "./contract"
 import "../src/index.css"
 
 const OPENROUTER_KEY_STORAGE = "cherryblossom:openrouter:apiKey"
@@ -35,6 +35,25 @@ const localSupplierParts: SupplierPartsSource = {
     if (res.status === 404) return null
     if (!res.ok) throw new Error(`Supplier lookup failed for ${lcsc} (${res.status}).`)
     return (await res.json()) as SupplierPart
+  },
+  async datasheet(lcsc, request, signal) {
+    const params = new URLSearchParams()
+    if (request.section) params.set("section", request.section)
+    if (request.page !== undefined) params.set("page", String(request.page))
+    if (request.offset !== undefined) params.set("offset", String(request.offset))
+    const qs = params.toString()
+    const res = await fetch(`/api/v1/parts/${encodeURIComponent(lcsc)}/datasheet${qs ? `?${qs}` : ""}`, { signal })
+    if (!res.ok) {
+      let message = `Datasheet lookup failed for ${lcsc} (${res.status}).`
+      try {
+        const body = (await res.json()) as { error?: { message?: string } }
+        if (body?.error?.message) message = body.error.message
+      } catch {
+        // keep status-based fallback message
+      }
+      throw new Error(message)
+    }
+    return (await res.json()) as DatasheetResponse
   },
 }
 
